@@ -15,7 +15,8 @@ nó ghi là `review/flags.jsonl`. Nó không gọi Evidence Gateway và không t
 | `case_review/review.html` | View HTML thuần, tự chứa, JSON-RPC qua `postMessage`, chỉ dùng `textContent` |
 | `case_review/dev_host.py` | Host MCP Apps tối giản để demo (iframe + chuyển `tools/call`) |
 | `tests/test_case_review.py` | 8 test, dùng `Client(server)` in-process |
-| `case_review/screenshots/` | Ảnh demo: 3 case đã duyệt, 1 case đã đánh dấu |
+| `case_review/basic_host_demo.mjs` | Script Node điều khiển `examples/basic-host` của ext-apps qua Chrome DevTools |
+| `case_review/screenshots/` | Ảnh demo: 3 case đã duyệt, 1 case đã đánh dấu (trên `basic-host` và trên `dev_host`) |
 
 ## Tool
 
@@ -51,10 +52,34 @@ python -m case_review.dev_host --root ..               # demo: http://127.0.0.1:
 4. đổi chiều cao iframe khi nhận `ui/notifications/size-changed`.
 
 Tham số `&autoflag=REASON` bấm chính nút "Flag case" của view, để chụp ảnh tự động. Vì vậy iframe
-của dev host có `allow-same-origin`; host thật thì không nên cấp quyền này. Server cũng dùng được với
-`examples/basic-host` của repo ext-apps qua `--http`.
+của dev host có `allow-same-origin`; host thật thì không nên cấp quyền này.
 
-Ảnh demo (Chrome headless, `--window-size=1000,1500`):
+### Demo trên `examples/basic-host` (host tham chiếu của ext-apps)
+
+Đã chạy với ext-apps commit `87bcdc8`, gói `@modelcontextprotocol/ext-apps` 2.1.0:
+
+```sh
+python -m case_review.server --root .. --http 3001     # basic-host mặc định nối http://localhost:3001/mcp
+# trong bản clone ext-apps/examples/basic-host:
+npm install && npm run build && npx tsx serve.ts       # host :8080, sandbox :8081 (không cần bun)
+```
+
+Ở chế độ `--http`, server bọc app bằng `CORSMiddleware` (chỉ cho origin `localhost`/`127.0.0.1`),
+vì `basic-host` gọi `/mcp` từ trình duyệt trên một origin khác.
+
+Kết quả (chạy tự động bằng `node basic_host_demo.mjs <out_dir> L3A_MOCK_007 L3A_MOCK_022
+L3A_MOCK_045:CONFIRM_DELIVERY_PROOF`, Chrome headless):
+
+- danh sách tool `basic-host` hiện ra: `review_case, list_cases, list_flagged`. `flag_case` bị ẩn
+  đúng như `visibility=["app"]`;
+- UI chạy trong sandbox hai lớp của `basic-host` (iframe origin `:8081`, rồi iframe `srcdoc`), nhận
+  `tool-result` qua AppBridge;
+- nút "Flag case" trong UI gọi `tools/call flag_case` qua bridge của host, ghi một dòng
+  `CONFIRM_DELIVERY_PROOF` vào `review/flags.jsonl`.
+
+Ảnh trên `basic-host`: `screenshots/basic-host_L3A_MOCK_007.png`, `basic-host_L3A_MOCK_022.png`,
+`basic-host_L3A_MOCK_045.png` (đã đánh dấu). Ảnh trên `dev_host` (Chrome headless,
+`--window-size=1000,1500`):
 
 - `screenshots/L3A_MOCK_007.png`: `insufficient_evidence`, 1 ref `get_order` (`found=false`);
 - `screenshots/L3A_MOCK_022.png`: `late_delivery_seller`, có `data_conflicts`, 5 ref đều đã liên kết;

@@ -225,5 +225,10 @@ AI đã dùng (công cụ, cho phần nào), tài liệu đã đọc, người �
   (`unavailable_order_paid`, 61.19 BRL). Chat trả lời "hoàn bao nhiêu?", "ai chịu trách nhiệm?",
   "bằng chứng nào?" chỉ từ output.
 
-- Giới hạn MCP Apps: demo chạy trên host tự viết chứ không phải `examples/basic-host` của ext-apps. Server có
-  chế độ `--http` để nối với basic-host, nhưng mình chưa thử.
+- Demo trên host tham chiếu **`examples/basic-host` của ext-apps** (commit `87bcdc8`, gói
+  `@modelcontextprotocol/ext-apps` 2.1.0), server chạy `--http 3001`. Đã duyệt 3 case và đánh dấu
+  `L3A_MOCK_045` bằng nút "Flag case" trong UI (đi qua AppBridge của host, ghi
+  `CONFIRM_DELIVERY_PROOF` vào `review/flags.jsonl`). `basic-host` ẩn `flag_case` khỏi danh sách
+  tool, đúng như `visibility=["app"]`:
+  ![basic-host 045](../../advanced/case_review/screenshots/basic-host_L3A_MOCK_045.png)
+  (thêm `basic-host_L3A_MOCK_007.png`, `basic-host_L3A_MOCK_022.png` cùng thư mục).

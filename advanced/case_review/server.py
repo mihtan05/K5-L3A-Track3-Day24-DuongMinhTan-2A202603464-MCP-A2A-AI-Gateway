@@ -176,7 +176,16 @@ def main() -> None:
     args = parser.parse_args()
     server = build_server(Path(args.root))
     if args.http:
-        server.run(transport="streamable-http", port=args.http)
+        import uvicorn
+        from starlette.middleware.cors import CORSMiddleware
+
+        # Browser hosts (ext-apps basic-host on :8080) call /mcp cross-origin.
+        # shortcut: localhost-only origins, fine for a local review tool; tighten for deployment.
+        app = CORSMiddleware(server.streamable_http_app(),
+                             allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+                             allow_methods=["*"], allow_headers=["*"],
+                             expose_headers=["mcp-session-id", "mcp-protocol-version"])
+        uvicorn.run(app, host="127.0.0.1", port=args.http)
     else:
         server.run()
 
