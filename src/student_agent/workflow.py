@@ -186,7 +186,8 @@ async def solve_order_status(c: Case, order: dict[str, Any], order_id: str) -> d
     await policy_agent(c, "refund", "REFUND_FULL_CAPTURED_AMOUNT")
     entities = _item_entities(order_id, items)
     entities["payment_references"] = [p["payment_reference"] for p in captured]
-    cause = "ORDER_CANCELED_AFTER_CAPTURE" if status == "canceled" else "ITEM_UNAVAILABLE_AFTER_CAPTURE"
+    cause = ("ORDER_CANCELED_AFTER_CAPTURE" if status == "canceled"
+             else "ITEM_UNAVAILABLE_AFTER_CAPTURE")
     return _output(c.cid, issue, "action_required", 0.9, entities=entities, causes=[cause],
                    parties=[("platform", None)], refs=c.refs,
                    lines=[("FULL_REFUND_" + status.upper(), paid, order_id)],
