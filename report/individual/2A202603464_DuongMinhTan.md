@@ -169,11 +169,13 @@ AI đã dùng (công cụ, cho phần nào), tài liệu đã đọc, người �
 - **Claude Code (Claude Opus 5.5)**: lập kế hoạch theo checkpoint; viết script khám phá dữ liệu
   qua MCP (gọi tool cho 100 case để xem cấu trúc evidence, không đọc `world.json`); viết
   `solve_case` trong `workflow.py`; tính dự đoán xác suất ở mục 0; soạn `ARCHITECTURE.md` và
-  báo cáo này. Mình đã đọc lại và kiểm tra từng luật nghiệp vụ, số đo lấy trực tiếp từ
+  báo cáo này; viết toàn bộ hai bài bonus trong `advanced/` (server `case-review`, UI MCP Apps,
+  app AG-UI, test, script chụp ảnh demo). Mình đã đọc lại và kiểm tra từng luật nghiệp vụ, số đo lấy trực tiếp từ
   `results/runs.csv` và output `day24 simulate`.
 - Tài liệu: `README.md`, `docs/GUIDE.md`, `docs/mock-server.md`, `docs/resilience.md`, `RUBRIC.md`,
   `contracts/schemas/l3a-output-v2.schema.json`, `contracts/scoring/scoring-policy-v2.json`, nội
-  dung `get_policy` của server.
+  dung `get_policy` của server; với bonus: `docs/advanced/01-mcp-apps.md`,
+  `docs/advanced/02-ag-ui.md`, mã nguồn `mcp.server.apps` và `ag_ui.core` trong gói đã cài.
 - Người: không trao đổi với học viên khác.
 
 ## 6. Bonus (nếu làm)
