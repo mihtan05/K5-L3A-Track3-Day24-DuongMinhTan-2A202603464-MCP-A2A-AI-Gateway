@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Case review</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --muted: #888; --bad: #c0392b; --ok: #2f8f5b; }
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 0; padding: 16px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+       margin: 18px 0 6px; }
+  .meta { color: var(--muted); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; border: 1px solid var(--line);
+          margin-right: 6px; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line);
+           vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  code { font: 12px ui-monospace, monospace; }
+  .unlinked { color: var(--bad); font-weight: 600; }
+  .linked { color: var(--ok); }
+  form { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  input { font: inherit; padding: 4px 6px; width: 260px; }
+  button { font: inherit; padding: 4px 12px; cursor: pointer; }
+  #status { color: var(--muted); }
+  .empty { color: var(--muted); font-style: italic; }
+</style>
+</head>
+<body>
+<main id="app">
+  <p class="empty" id="waiting">Waiting for review_case result from the host…</p>
+</main>
+<script>
+"use strict";
+// MCP Apps view (ext-apps stable 2026-01-26): JSON-RPC 2.0 over postMessage with the host.
+const PROTOCOL_VERSION = "2026-01-26";
+const REASON = /^[A-Z][A-Z0-9_]{2,79}$/;
+let nextId = 1;
+const pending = new Map();
+let current = null;
+
+function send(message) { window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*"); }
+function request(method, params) {
+  const id = nextId++;
+  send({ id, method, params });
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+function notify(method, params) { send({ method, params }); }
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window.parent) return;  // only trust the host frame
+  const msg = event.data;
+  if (!msg || msg.jsonrpc !== "2.0") return;
+  if (msg.id !== undefined && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id);
+    pending.delete(msg.id);
+    msg.error ? reject(new Error(msg.error.message || "error")) : resolve(msg.result);
+    return;
+  }
+  if (msg.method === "ui/notifications/tool-result") {
+    const data = msg.params && msg.params.structuredContent;
+    if (data && data.case_id) render(data);
+  }
+});
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (cls) node.className = cls;
+  return node;
+}
+
+function table(headers, rows, numeric = []) {
+  if (!rows.length) return el("p", "none", "empty");
+  const t = el("table");
+  const head = t.createTHead().insertRow();
+  headers.forEach((h) => head.appendChild(el("th", h)));
+  const body = t.createTBody();
+  rows.forEach((row) => {
+    const tr = body.insertRow();
+    row.forEach((cell, i) => {
+      const td = cell instanceof Node ? (() => { const c = el("td"); c.appendChild(cell); return c; })()
+                                      : el("td", cell ?? "");
+      if (numeric.includes(i)) td.className = "num";
+      tr.appendChild(td);
+    });
+  });
+  return t;
+}
+
+function render(d) {
+  current = d;
+  const app = document.getElementById("app");
+  app.replaceChildren();
+  const a = d.assessment;
+  app.appendChild(el("h1", d.case_id));
+  const meta = el("p", null, "meta");
+  [a.primary_issue, a.case_status, "confidence " + a.confidence,
+   d.recommended_refund_brl + " BRL"].forEach((t) => meta.appendChild(el("span", t, "pill")));
+  app.appendChild(meta);
+
+  app.appendChild(el("h2", "Refund lines"));
+  app.appendChild(table(["reason_code", "entity_id", "amount_brl"],
+    d.refund_lines.map((l) => [l.reason_code, el("code", l.entity_id), l.amount_brl]), [2]));
+
+  app.appendChild(el("h2", "Responsible parties · actions"));
+  app.appendChild(table(["party_type", "party_id"],
+    d.responsible_parties.map((p) => [p.party_type, el("code", p.party_id ?? "—")])));
+  app.appendChild(el("p", d.resolution_actions.join(", ") || "no actions", "meta"));
+
+  app.appendChild(el("h2", "Data conflicts"));
+  app.appendChild(table(["field", "sources", "selected", "resolution"],
+    d.data_conflicts.map((c) => [c.field, c.sources.join(" vs "), c.selected_source, c.resolution_code])));
+
+  app.appendChild(el("h2", `Evidence (${d.evidence.length}, unlinked ${d.unlinked_refs.length})`));
+  app.appendChild(table(["evidence_ref", "consumed_by"], d.evidence.map((e) => {
+    const unlinked = e.consumed_by.length === 1 && e.consumed_by[0] === "unlinked";
+    return [el("code", e.evidence_ref), el("span", e.consumed_by.join(", "), unlinked ? "unlinked" : "linked")];
+  })));
+
+  app.appendChild(el("h2", `Trace timeline (${d.timeline.length})`));
+  app.appendChild(table(["time", "actor", "event", "→", "decision / tool"], d.timeline.map((e) => [
+    e.at.slice(11, 23), e.actor, e.event_type, e.target ?? "", e.decision_code ?? e.tool_name ?? ""])));
+
+  app.appendChild(el("h2", "Operator review"));
+  const flags = el("p", d.flags.length ? "Flagged: " + d.flags.map((f) => f.reason_code).join(", ")
+                                       : "Not flagged.", "meta");
+  flags.id = "flags";
+  app.appendChild(flags);
+  const form = el("form");
+  const input = el("input");
+  input.value = "NEEDS_SECOND_LOOK";
+  input.setAttribute("aria-label", "reason code");
+  const button = el("button", "Flag case");
+  button.type = "submit";
+  const status = el("span", "", null);
+  status.id = "status";
+  form.append(input, button, status);
+  form.addEventListener("submit", (ev) => { ev.preventDefault(); flag(input.value.trim(), status); });
+  app.appendChild(form);
+}
+
+async function flag(reason, status) {
+  if (!REASON.test(reason)) { status.textContent = "reason_code must match ^[A-Z][A-Z0-9_]{2,79}$"; return; }
+  status.textContent = "flagging…";
+  try {
+    const result = await request("tools/call",
+      { name: "flag_case", arguments: { case_id: current.case_id, reason_code: reason } });
+    if (result.isError) throw new Error((result.content?.[0] || {}).text || "tool error");
+    const s = result.structuredContent || {};
+    status.textContent = s.created ? "flagged" : "already flagged (idempotent)";
+    if (!current.flags.some((f) => f.reason_code === reason)) current.flags.push(s);
+    document.getElementById("flags").textContent =
+      "Flagged: " + current.flags.map((f) => f.reason_code).join(", ");
+  } catch (err) {
+    status.textContent = "failed: " + err.message;
+  }
+}
+
+new ResizeObserver(() => notify("ui/notifications/size-changed",
+  { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight }))
+  .observe(document.body);
+
+request("ui/initialize", {
+  protocolVersion: PROTOCOL_VERSION,
+  appInfo: { name: "case-review", version: "1.0.0" },
+  appCapabilities: {},
+}).then(() => notify("ui/notifications/initialized", {}))
+  .catch((err) => { document.getElementById("waiting").textContent = "Host error: " + err.message; });
+</script>
+</body>
+</html>

@@ -178,4 +178,24 @@ AI đã dùng (công cụ, cho phần nào), tài liệu đã đọc, người �
 
 ## 6. Bonus (nếu làm)
 
-Không làm bonus.
+**MCP Apps, `case-review`**. Code trong `advanced/case_review/`, hướng dẫn chạy ở `advanced/README.md`.
+
+- `review_case(case_id)` gắn UI `ui://case-review/review.html` (MIME `text/html;profile=mcp-app`).
+  UI hiển thị kết luận, refund lines, bên chịu trách nhiệm, `data_conflicts`, timeline trace, và
+  agent nào đã `tool_result_consumed` từng `evidence_ref` (ref không có thì đánh dấu `unlinked`).
+- `flag_case` chỉ cho UI gọi (`visibility=["app"]`), idempotent, ghi `review/flags.jsonl`, không sửa
+  `outputs/`. Có thêm `list_cases` và `list_flagged` cho model.
+- Server chỉ đọc `outputs/` và `traces/`. `case_id` kiểm bằng `CASE_ID_PATTERN` cộng điều kiện file
+  tồn tại, nên `../secrets` bị từ chối.
+- Test: `advanced/tests/test_case_review.py`, 8 test dùng `Client(server)` in-process. Các test kiểm:
+  `_meta.ui` của tool, MIME của resource, phát hiện ref `unlinked` (kể cả ref chỉ được tiêu thụ ở
+  case khác), từ chối `../secrets`, `flag_case` idempotent (2 lần gọi chỉ tạo 1 dòng), `outputs/`
+  không bị sửa. Kết quả: `8 passed`.
+- Demo bằng host tối giản `advanced/case_review/dev_host.py` (ui/initialize → tool-input →
+  tool-result → chuyển tools/call), chụp bằng Chrome headless. Đã duyệt 3 case và đánh dấu 1 case
+  qua nút "Flag case" của UI:
+  - ![L3A_MOCK_007](../../advanced/case_review/screenshots/L3A_MOCK_007.png): `insufficient_evidence`, 1 ref;
+  - ![L3A_MOCK_022](../../advanced/case_review/screenshots/L3A_MOCK_022.png): `late_delivery_seller`, 1 conflict, 5/5 ref đã liên kết, 21 trace event;
+  - ![L3A_MOCK_045](../../advanced/case_review/screenshots/L3A_MOCK_045.png): `unsupported_claim`, đã đánh dấu `NEEDS_SECOND_LOOK`.
+- Giới hạn: demo chạy trên host tự viết chứ không phải `examples/basic-host` của ext-apps. Server có
+  chế độ `--http` để nối với basic-host, nhưng mình chưa thử.
