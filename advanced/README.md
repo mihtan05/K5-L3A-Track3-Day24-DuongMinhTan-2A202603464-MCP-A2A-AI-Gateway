@@ -1,4 +1,9 @@
-# Bonus · MCP Apps: `case-review`
+# Bonus
+
+Hai bài: [MCP Apps `case-review`](#mcp-apps-case-review) và [AG-UI](#ag-ui-timeline-điều-tra--chat).
+Test của cả hai: từ `advanced/`, chạy `python -m pytest -q tests` (15 passed).
+
+## MCP Apps: `case-review`
 
 MCP server để người vận hành duyệt kết quả của agent trước khi nộp
 ([đề](../docs/advanced/01-mcp-apps.md)). Server chỉ **đọc** `outputs/` và `traces/`; thứ duy nhất
@@ -68,3 +73,66 @@ của dev host có `allow-same-origin`; host thật thì không nên cấp quy�
    chain-of-thought, dữ liệu cá nhân của khách vượt quá mức cần để duyệt (`customer_id`, lời khiếu
    nại thô), và mọi đường dẫn file của server. View chỉ nhận `structuredContent` đã lọc từ
    `outputs/` và `traces/`.
+
+---
+
+## AG-UI: timeline điều tra + chat
+
+Web app hai khung ([đề](../docs/advanced/02-ag-ui.md)) chạy **chính `solve_case`** mà không sửa nó.
+
+| File | Nội dung |
+|---|---|
+| `agui/agent.py` | `ObservingGateway`, `ObservingTrace`, `run_agent(RunAgentInput, Deps)` sinh event AG-UI, `answer()` cho chat |
+| `agui/server.py` | Starlette: `POST /agent` (SSE qua `ag_ui.encoder.EventEncoder`), `GET /cases`, `GET /` |
+| `agui/index.html` | Frontend HTML thuần: tự parse SSE từ `fetch` (`ReadableStream`), tự áp JSON Patch (add / replace / remove) |
+| `agui/screenshot.mjs` | Script Node điều khiển Chrome qua DevTools để chụp ảnh demo |
+| `tests/test_agui.py` | 7 test chạy `solve_case` thật trên một evidence source giả trong bộ nhớ |
+
+Ánh xạ sự kiện:
+
+| Nguồn | Event AG-UI |
+|---|---|
+| mỗi `gateway.call` | `TOOL_CALL_START` → `TOOL_CALL_ARGS` (`{case_id, …args}`) → `TOOL_CALL_END` → `TOOL_CALL_RESULT` |
+| `TOOL_CALL_RESULT.content` | **chỉ tóm tắt** `{tool, ok, evidence_ref, domain, found, retries}` hoặc `{tool, ok:false, error, retries}`, không gửi data |
+| `task_assigned` (target A) / `handoff` hoặc `verification_completed` (actor A) | `STEP_STARTED` / `STEP_FINISHED` cùng `stepName` `A#n:CODE` |
+| mỗi trace event | `STATE_DELTA` `add /timeline/-`; mỗi tool call thêm `add /tool_calls/-` |
+| output cuối | `STATE_DELTA` `replace /output` + `replace /status = "done"`, rồi một tin nhắn tóm tắt |
+| `GatewayError` | giống CLI: output fallback `insufficient_evidence`, run vẫn `RUN_FINISHED` |
+| lỗi khác của solver (kể cả `NotImplementedError`) | đóng các step đang mở, rồi `RUN_ERROR` (`SOLVER_ERROR`), sau đó không gửi gì thêm |
+
+Số retry đọc từ `ResilientGateway.stats.retries` (trước và sau mỗi lời gọi) nên UI thấy được retry.
+Đây là shortcut: chỉ đúng vì `solve_case` gọi tool tuần tự. `run_agent` cũng tự ghi `case_received`
+và `case_finalized` như CLI. Trace demo ghi vào `traces/agui-trace.jsonl`, **không** trộn vào
+`traces/trace.jsonl` của bài nộp. App không ghi `outputs/` hay `results/runs.csv`.
+
+Chat: một câu hỏi không chứa `case_id`, gửi trong cùng `threadId`, được trả lời bằng luật (refund /
+bên chịu trách nhiệm / bằng chứng / xung đột / hành động), **chỉ từ output đã lưu của thread đó**.
+Thread chưa điều tra thì trả lời "No investigation in this thread yet". Không dùng LLM.
+
+### Chạy
+
+```sh
+day24 mock-server --fault-rate 0.05            # terminal 1, ở thư mục gốc
+cd advanced && python -m agui.server --root .. # terminal 2 → http://127.0.0.1:8780/
+# tự chạy một case rồi hỏi tiếp:
+# http://127.0.0.1:8780/?case=L3A_MOCK_043&ask=hoàn bao nhiêu?|ai chịu trách nhiệm?|bằng chứng nào?
+```
+
+Demo `screenshots`: `agui/screenshots/retry_L3A_MOCK_043.png`, chụp với mock server
+`--fault-rate 0.05`. `get_order_items` bị 503 hai lần, UI hiện badge **retried ×2** (timeline giãn
+khoảng 1,75 s do backoff), nhưng case vẫn `status: done` (`unavailable_order_paid`, 61.19 BRL), và
+chat trả lời 3 câu hỏi tiếp theo từ output.
+
+### Câu hỏi thảo luận
+
+1. **Vì sao `TOOL_CALL_RESULT` chỉ mang tóm tắt?** Frontend là vùng kém tin cậy nhất: data đầy đủ
+   chứa thông tin khách (`customer_id`, địa chỉ, payment reference) mà màn hình không cần. Ref +
+   domain đủ để người xem lần theo provenance qua audit. Gửi ít cũng giữ stream nhẹ khi có nhiều
+   case.
+2. **Snapshot hay delta?** Delta cho mọi thay đổi nhỏ trong một run. Gửi lại `STATE_SNAPSHOT` khi
+   bắt đầu run mới (state đổi hẳn sang case khác), khi client kết nối lại hoặc mất event (không áp
+   tiếp delta được), hoặc khi thay đổi lớn hơn chính state (ví dụ reset timeline).
+3. **Người dùng đóng tab giữa chừng?** Starlette huỷ generator, `run_agent` bắt `CancelledError` và
+   huỷ task `solve_case`. Đã gửi lời gọi MCP nào thì nó vẫn nằm trong audit; không có output nào được
+   lưu hay hoàn tiền nào được ghi. Nếu cần chạy tiếp, nên tách run khỏi kết nối (job id + lưu state),
+   để client nối lại và nhận `STATE_SNAPSHOT` mới.

@@ -197,5 +197,31 @@ AI đã dùng (công cụ, cho phần nào), tài liệu đã đọc, người �
   - ![L3A_MOCK_007](../../advanced/case_review/screenshots/L3A_MOCK_007.png): `insufficient_evidence`, 1 ref;
   - ![L3A_MOCK_022](../../advanced/case_review/screenshots/L3A_MOCK_022.png): `late_delivery_seller`, 1 conflict, 5/5 ref đã liên kết, 21 trace event;
   - ![L3A_MOCK_045](../../advanced/case_review/screenshots/L3A_MOCK_045.png): `unsupported_claim`, đã đánh dấu `NEEDS_SECOND_LOOK`.
-- Giới hạn: demo chạy trên host tự viết chứ không phải `examples/basic-host` của ext-apps. Server có
+**AG-UI, timeline điều tra + chat**. Code trong `advanced/agui/`, hướng dẫn chạy trong
+`advanced/README.md`.
+
+- `solve_case` không bị sửa: `ObservingGateway` và `ObservingTrace` bọc gateway và trace, đẩy
+  `TOOL_CALL_*`, `STEP_*`, `STATE_DELTA` vào queue. Generator SSE (`EventEncoder`) đọc queue đó.
+  `TOOL_CALL_RESULT` chỉ mang `{tool, ok, evidence_ref, domain, found, retries}`.
+- Test: `advanced/tests/test_agui.py`, 7 test chạy `solve_case` thật trên evidence source giả. Các
+  test kiểm:
+  - thứ tự event: `RUN_STARTED` đầu; một event kết thúc duy nhất ở cuối; `TEXT_MESSAGE` và
+    `TOOL_CALL` đủ bộ; `STEP` khớp tên; với source cho lỗi 503 một lần mỗi tool thì mỗi kết quả
+    có `retries = 1`;
+  - áp snapshot + mọi delta thì được `status=done`, `output.case_id` đúng, timeline đủ 5 event bắt
+    buộc;
+  - câu hỏi tiếp theo trong cùng `threadId` trả lời 56.47 BRL từ output, thread khác thì không có
+    output;
+  - solver ném `NotImplementedError` hoặc `ValueError` thì kết thúc bằng `RUN_ERROR`;
+  - nguồn sập hẳn thì ra fallback `insufficient_evidence` chứ không phải `RUN_ERROR`;
+  - `../secrets` thì `RUN_ERROR`.
+
+  Kết quả: `7 passed`.
+- Demo với mock server `--fault-rate 0.05`:
+  ![AG-UI retry](../../advanced/agui/screenshots/retry_L3A_MOCK_043.png)
+  `L3A_MOCK_043`: `get_order_items` bị retry ×2 (badge trong UI) mà case vẫn hoàn tất
+  (`unavailable_order_paid`, 61.19 BRL). Chat trả lời "hoàn bao nhiêu?", "ai chịu trách nhiệm?",
+  "bằng chứng nào?" chỉ từ output.
+
+- Giới hạn MCP Apps: demo chạy trên host tự viết chứ không phải `examples/basic-host` của ext-apps. Server có
   chế độ `--http` để nối với basic-host, nhưng mình chưa thử.

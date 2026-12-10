@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Day 24 · AG-UI investigation</title>
+<style>
+  :root { --line: #d6dbe3; --muted: #667085; --ink: #1a2233; --accent: #1a3355; --warn: #b54708;
+          --ok: #2f8f5b; --bad: #c0392b; }
+  * { box-sizing: border-box; }
+  body { font: 14px/1.45 system-ui, sans-serif; margin: 0; color: var(--ink); background: #f6f7f9; }
+  header { background: var(--accent); color: #fff; padding: 10px 16px; display: flex; gap: 12px;
+           align-items: center; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  main { display: grid; grid-template-columns: 1.6fr 1fr; gap: 12px; padding: 12px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+            min-width: 0; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted);
+       margin: 12px 0 6px; }
+  h2:first-child { margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); font-size: 13px; }
+  th { color: var(--muted); font-weight: 600; }
+  code { font: 12px ui-monospace, monospace; }
+  .badge { display: inline-block; padding: 0 7px; border-radius: 9px; font-size: 12px;
+           border: 1px solid var(--line); }
+  .retry { background: #fff4e5; border-color: #f5b971; color: var(--warn); font-weight: 600; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  #status { font-weight: 600; }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  select, input, button { font: inherit; padding: 4px 8px; }
+  #chatlog { height: 420px; overflow: auto; display: flex; flex-direction: column; gap: 8px;
+             padding: 4px; }
+  .msg { padding: 6px 10px; border-radius: 8px; max-width: 92%; white-space: pre-wrap;
+         overflow-wrap: anywhere; }
+  .user { align-self: flex-end; background: #e8f0fe; }
+  .assistant { align-self: flex-start; background: #f1f2f4; }
+  .err { align-self: flex-start; background: #fdecea; color: var(--bad); }
+  #chatform { display: flex; gap: 6px; margin-top: 8px; }
+  #chatform input { flex: 1; }
+  .steps span { margin: 0 4px 4px 0; display: inline-block; }
+  .open { background: #e8f0fe; } .closed { color: var(--muted); }
+</style>
+</head>
+<body>
+<header><h1>Day 24 · AG-UI · multi-agent investigation</h1>
+  <span id="thread" class="badge" style="color:#fff;border-color:#fff6"></span></header>
+<main>
+  <section aria-label="Investigation timeline">
+    <div class="controls">
+      <label>Case <select id="case"></select></label>
+      <button id="run">Investigate</button>
+      <span>status: <span id="status">idle</span></span>
+      <span id="summary"></span>
+    </div>
+    <h2>Steps (STEP_STARTED / STEP_FINISHED)</h2>
+    <div id="steps" class="steps"></div>
+    <h2>MCP tool calls (TOOL_CALL_*)</h2>
+    <table><thead><tr><th>#</th><th>tool</th><th>args</th><th>result</th><th>retries</th></tr></thead>
+      <tbody id="tools"></tbody></table>
+    <h2>Trace timeline (STATE_DELTA /timeline)</h2>
+    <table><thead><tr><th>time</th><th>actor</th><th>event</th><th>→</th><th>decision / tool</th></tr></thead>
+      <tbody id="timeline"></tbody></table>
+  </section>
+  <section aria-label="Chat">
+    <h2>Chat (answers only from the output)</h2>
+    <div id="chatlog" aria-live="polite"></div>
+    <form id="chatform"><input id="question" placeholder="hoàn bao nhiêu? ai chịu trách nhiệm? bằng chứng nào?"
+      aria-label="question"><button>Ask</button></form>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const threadId = "thread_" + Math.random().toString(36).slice(2, 10);
+$("thread").textContent = threadId;
+let state = {};
+const toolRows = new Map();
+const messages = new Map();
+let busy = false;
+
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text !== undefined && text !== null) n.textContent = String(text);
+  if (cls) n.className = cls;
+  return n;
+}
+
+// Minimal RFC 6902 for the ops the backend sends: add (incl. "/-"), replace, remove.
+function applyPatch(doc, ops) {
+  for (const op of ops) {
+    const parts = op.path.split("/").slice(1).map((p) => p.replace(/~1/g, "/").replace(/~0/g, "~"));
+    const last = parts.pop();
+    let target = doc;
+    for (const p of parts) target = target[p];
+    if (Array.isArray(target)) {
+      const i = last === "-" ? target.length : Number(last);
+      if (op.op === "add") target.splice(i, 0, op.value);
+      else if (op.op === "replace") target[i] = op.value;
+      else if (op.op === "remove") target.splice(i, 1);
+    } else if (op.op === "remove") delete target[last];
+    else target[last] = op.value;
+  }
+  return doc;
+}
+
+function renderState() {
+  $("status").textContent = state.status || "idle";
+  const tl = $("timeline");
+  tl.replaceChildren();
+  for (const e of state.timeline || []) {
+    const tr = tl.insertRow();
+    [e.occurred_at.slice(11, 23), e.actor, e.event_type, e.target || "",
+     e.decision_code || e.tool_name || ""].forEach((v) => tr.appendChild(el("td", v)));
+  }
+  if (state.output) {
+    const a = state.output.assessment;
+    $("summary").textContent = `${a.primary_issue} · ${state.output.financial_resolution.recommended_refund_brl} BRL`;
+  }
+}
+
+function addChat(cls, text) {
+  const n = el("div", text, "msg " + cls);
+  $("chatlog").appendChild(n);
+  $("chatlog").scrollTop = $("chatlog").scrollHeight;
+  return n;
+}
+
+function handle(ev) {
+  switch (ev.type) {
+    case "RUN_STARTED": break;
+    case "STATE_SNAPSHOT":
+      state = ev.snapshot; toolRows.clear();
+      $("tools").replaceChildren(); $("steps").replaceChildren(); renderState(); break;
+    case "STATE_DELTA": applyPatch(state, ev.delta); renderState(); break;
+    case "STEP_STARTED": {
+      const s = el("span", ev.stepName, "badge open"); s.dataset.step = ev.stepName;
+      $("steps").appendChild(s); break;
+    }
+    case "STEP_FINISHED":
+      for (const s of $("steps").children) if (s.dataset.step === ev.stepName) s.className = "badge closed";
+      break;
+    case "TOOL_CALL_START": {
+      const tr = $("tools").insertRow();
+      [toolRows.size + 1, ev.toolCallName, "", "…", ""].forEach((v) => tr.appendChild(el("td", v)));
+      toolRows.set(ev.toolCallId, tr); break;
+    }
+    case "TOOL_CALL_ARGS": {
+      const args = JSON.parse(ev.delta); delete args.case_id;
+      toolRows.get(ev.toolCallId).cells[2].replaceChildren(el("code", JSON.stringify(args))); break;
+    }
+    case "TOOL_CALL_END": break;
+    case "TOOL_CALL_RESULT": {
+      const r = JSON.parse(ev.content), tr = toolRows.get(ev.toolCallId);
+      tr.cells[3].replaceChildren(r.ok ? el("code", `${r.domain} · ${r.found ? "found" : "found=false"} · ${r.evidence_ref.slice(0, 16)}…`, "ok")
+                                       : el("span", "failed: " + r.error, "bad"));
+      tr.cells[4].replaceChildren(r.retries ? el("span", `retried ×${r.retries}`, "badge retry") : el("span", "0"));
+      break;
+    }
+    case "TEXT_MESSAGE_START": messages.set(ev.messageId, addChat("assistant", "")); break;
+    case "TEXT_MESSAGE_CONTENT": messages.get(ev.messageId).textContent += ev.delta; break;
+    case "TEXT_MESSAGE_END": break;
+    case "RUN_ERROR": addChat("err", "RUN_ERROR: " + ev.message); state.status = "error"; renderState(); break;
+    case "RUN_FINISHED": break;
+  }
+}
+
+// POST a RunAgentInput, parse the SSE stream from fetch() by hand.
+async function runAgent(text, forwardedProps) {
+  busy = true;
+  const body = { threadId, runId: "run_" + Date.now(), state, tools: [], context: [],
+                 messages: [{ id: "m_" + Date.now(), role: "user", content: text }],
+                 forwardedProps: forwardedProps || {} };
+  const res = await fetch("/agent", { method: "POST", headers: { "content-type": "application/json" },
+                                      body: JSON.stringify(body) });
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let cut;
+    while ((cut = buffer.indexOf("\n\n")) >= 0) {
+      const chunk = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
+      const data = chunk.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim()).join("");
+      if (data) handle(JSON.parse(data));
+    }
+  }
+  busy = false;
+}
+
+async function investigate(caseId) {
+  addChat("user", "Investigate " + caseId);
+  await runAgent("Investigate " + caseId, { case_id: caseId });
+}
+
+$("run").addEventListener("click", () => { if (!busy) investigate($("case").value); });
+$("chatform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = $("question").value.trim();
+  if (!q || busy) return;
+  $("question").value = "";
+  addChat("user", q);
+  await runAgent(q);
+});
+
+(async () => {
+  const ids = await (await fetch("/cases")).json();
+  for (const id of ids) $("case").appendChild(el("option", id));
+  const params = new URLSearchParams(location.search);
+  if (params.get("case")) {
+    $("case").value = params.get("case");
+    await investigate(params.get("case"));
+    for (const q of (params.get("ask") || "").split("|").filter(Boolean)) {
+      addChat("user", q);
+      await runAgent(q);
+    }
+  }
+})();
+</script>
+</body>
+</html>
